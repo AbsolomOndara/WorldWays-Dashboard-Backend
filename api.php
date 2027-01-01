@@ -29,8 +29,9 @@ function save(array $row): void {
 }
 function daraja() {
     $base = 'https://sandbox.safaricom.co.ke';
-    $token = Http::withBasicAuth(env('MPESA_KEY'), env('MPESA_SECRET'))
-        ->get("$base/oauth/v1/generate?grant_type=client_credentials")->throw()->json('access_token');
+    // Reuse the token; Safaricom tokens last about an hour.
+    $token = Cache::remember('daraja_token', 3000, fn () => Http::withBasicAuth(env('MPESA_KEY'), env('MPESA_SECRET'))
+        ->get("$base/oauth/v1/generate?grant_type=client_credentials")->throw()->json('access_token'));
     return Http::withToken($token)->baseUrl($base);
 }
 function signed(): array {
@@ -73,7 +74,12 @@ Route::post('/check', function (Request $r) {
     admin($r);
     foreach (DB::table('payments')->where(fn ($q) => $q->where('status', 'Pending')
         ->orWhere('code', 'like', '%still under processing%'))->latest('id')->limit(5)->get() as $p) {
-        $res = daraja()->post('/mpesa/stkpushquery/v1/query', signed() + ['CheckoutRequestID' => $p->checkout_id]);
+        try {
+            $res = daraja()->post('/mpesa/stkpushquery/v1/query', signed() + ['CheckoutRequestID' => $p->checkout_id]);
+        } catch (\Throwable $e) {
+            report($e);
+            break; // Safaricom is unavailable: keep records pending and try later.
+        }
         $code = $res->json('ResultCode');
         // 4999 means the customer has not finished yet, so keep it pending.
         if ($code === null || (string) $code === '4999') {
