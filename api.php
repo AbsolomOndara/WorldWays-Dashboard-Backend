@@ -3,7 +3,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{Cache, DB, Http, Route};
 
 function sign(int $expires): string {
-    return $expires.'.'.hash_hmac('sha256', (string) $expires, env('APP_KEY').env('ADMIN_PASSWORD'));
+    $secret = env('JWT_SECRET');
+    abort_unless($secret, 500, 'JWT_SECRET is not set');
+    return $expires.'.'.hash_hmac('sha256', (string) $expires, $secret.env('ADMIN_PASSWORD'));
 }
 function admin(Request $r): void {
     $token = (string) $r->bearerToken();
@@ -73,8 +75,11 @@ Route::post('/check', function (Request $r) {
         $res = daraja()->post('/mpesa/stkpushquery/v1/query', signed() + ['CheckoutRequestID' => $p->checkout_id]);
         $code = $res->json('ResultCode');
         if ($code === null) continue;
-        DB::table('payments')->where('id', $p->id)
-            ->update(['status' => (string) $code === '0' ? 'Paid' : 'Failed']);
+        $paid = (string) $code === '0';
+        DB::table('payments')->where('id', $p->id)->update(
+            ['status' => $paid ? 'Paid' : 'Failed']
+            + ($paid ? [] : ['code' => mb_substr((string) $res->json('ResultDesc'), 0, 250)])
+        );
     }
     return rows();
 });
@@ -99,6 +104,7 @@ Route::post('/callback/{secret}', function (Request $r, string $secret) {
     $items = collect($c['CallbackMetadata']['Item'] ?? [])->pluck('Value', 'Name');
     $update = ['status' => (string) ($c['ResultCode'] ?? '') === '0' ? 'Paid' : 'Failed'];
     if ($items->has('MpesaReceiptNumber')) $update['code'] = $items['MpesaReceiptNumber'];
+    if ($update['status'] === 'Failed') $update['code'] = mb_substr($c['ResultDesc'] ?? 'No reason given', 0, 250);
     DB::table('payments')->where('checkout_id', $c['CheckoutRequestID'] ?? '')->update($update);
     return ['ResultCode' => 0, 'ResultDesc' => 'Accepted'];
 });
