@@ -71,14 +71,19 @@ Route::post('/pay', function (Request $r) {
 
 Route::post('/check', function (Request $r) {
     admin($r);
-    foreach (DB::table('payments')->where('status', 'Pending')->latest('id')->limit(5)->get() as $p) {
+    foreach (DB::table('payments')->where(fn ($q) => $q->where('status', 'Pending')
+        ->orWhere('code', 'like', '%still under processing%'))->latest('id')->limit(5)->get() as $p) {
         $res = daraja()->post('/mpesa/stkpushquery/v1/query', signed() + ['CheckoutRequestID' => $p->checkout_id]);
         $code = $res->json('ResultCode');
-        if ($code === null) continue;
+        // 4999 means the customer has not finished yet, so keep it pending.
+        if ($code === null || (string) $code === '4999') {
+            DB::table('payments')->where('id', $p->id)->update(['status' => 'Pending', 'code' => '-']);
+            continue;
+        }
         $paid = (string) $code === '0';
         DB::table('payments')->where('id', $p->id)->update(
             ['status' => $paid ? 'Paid' : 'Failed']
-            + ($paid ? [] : ['code' => mb_substr((string) $res->json('ResultDesc'), 0, 250)])
+            + ($paid ? ['code' => $p->code === '-' || str_contains($p->code, 'processing') ? '-' : $p->code] : ['code' => mb_substr((string) $res->json('ResultDesc'), 0, 250)])
         );
     }
     return rows();
