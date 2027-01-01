@@ -1,5 +1,0 @@
-MPESA_KEY=paste_new_consumer_key
-MPESA_SECRET=paste_new_consumer_secret
-MPESA_PASSKEY=paste_sandbox_passkey
-MPESA_SHORTCODE=174379
-MPESA_CALLBACK_URL=https://example.com/callback
